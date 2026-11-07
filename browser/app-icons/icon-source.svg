@@ -1,0 +1,12 @@
+<!-- Original Codex LAN artwork: a terminal connected to a phone. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <title>Codex LAN</title>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9 16.25V19.25H15.5" stroke="#6ee7c5" stroke-width="1.5"/>
+    <rect x="2.25" y="4.25" width="14" height="12" rx="1.75" fill="#1f1f1f" stroke="#f4f4f4" stroke-width="1.5"/>
+    <path d="M5.5 8.75L8 10.75L5.5 12.75M10 12.75H12" stroke="#f4f4f4" stroke-width="1.5"/>
+    <rect x="15.5" y="7.75" width="6.25" height="12.5" rx="1.6" fill="#1f1f1f" stroke="#6ee7c5" stroke-width="1.5"/>
+    <path d="M18 9.75H19.25" stroke="#6ee7c5" stroke-width="1"/>
+  </g>
+  <circle cx="18.625" cy="18.25" r="0.6" fill="#6ee7c5"/>
+</svg>

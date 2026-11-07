@@ -1,0 +1,35 @@
+{
+  "name": "codex-lan",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Use the VS Code Codex extension UI from your phone over your local network.",
+  "license": "MIT",
+  "author": "wewezi",
+  "repository": { "type": "git", "url": "https://github.com/wewezi/codex-lan.git" },
+  "homepage": "https://github.com/wewezi/codex-lan#readme",
+  "bugs": { "url": "https://github.com/wewezi/codex-lan/issues" },
+  "packageManager": "pnpm@12.18.0",
+  "engines": { "node": ">=22.18.0" },
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "dev": "node scripts/start.mjs --foreground",
+    "stop": "node scripts/stop.mjs",
+    "status": "node scripts/status.mjs",
+    "https": "node scripts/setup-https.mjs",
+    "lan": "node scripts/lan.mjs",
+    "icons:generate": "node scripts/generate-icons.mjs",
+    "test": "node --test",
+    "test:soak": "node --expose-gc scripts/run-soak.mjs",
+    "test:soak:native": "node scripts/native-soak.mjs",
+    "test:compat": "node scripts/check-extension-compat.mjs"
+  },
+  "dependencies": {
+    "@peculiar/x509": "^3.1.0",
+    "reflect-metadata": "^0.2.2",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  }
+}
