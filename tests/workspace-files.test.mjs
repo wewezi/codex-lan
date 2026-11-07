@@ -58,6 +58,31 @@ test('oversize uploads are refused and leave no partial file', async t => {
   assert.deepEqual(await fs.readdir(path.join(uploadDirectory, directories[0])), []);
 });
 
+test('uploads through directory aliases use canonical identities without accepting forged descriptors', async t => {
+  const { directory, workspaceRoot, uploadDirectory } = await fixture(t);
+  await fs.mkdir(uploadDirectory, { recursive: true });
+  const alias = path.join(directory, 'uploads-alias');
+  await fs.symlink(uploadDirectory, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const files = new WorkspaceFiles({ workspaceRoot, uploadDirectory: alias });
+  const first = await files.upload('same.txt', Readable.from(['first']));
+  const second = await files.upload('same.txt', Readable.from(['second']));
+  const canonicalRoot = await fs.realpath(uploadDirectory);
+  assert.equal(path.dirname(path.dirname(first.path)), canonicalRoot);
+  assert.equal(first.path, await fs.realpath(first.path));
+  assert.equal(first.fsPath, first.path);
+  assert.deepEqual(await files.validatePickedFiles([first, second]), [first, second]);
+  assert.equal((await files.preview({ path: first.path })).text, 'first');
+  assert.equal((await files.preview({ path: second.path })).text, 'second');
+
+  await assert.rejects(files.validatePickedFiles([{ ...first, path: second.path }]), /附件路径或大小无效/);
+  const notUploaded = path.join(workspaceRoot, 'not-uploaded.txt');
+  await fs.writeFile(notUploaded, 'not uploaded');
+  await assert.rejects(files.validatePickedFiles([{ label: 'not-uploaded.txt', path: notUploaded, fsPath: notUploaded }]), /网页已上传的附件/);
+  await fs.symlink(workspaceRoot, path.join(uploadDirectory, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
+  const escaped = path.join(alias, 'escape', 'not-uploaded.txt');
+  await assert.rejects(files.validatePickedFiles([{ label: 'not-uploaded.txt', path: escaped, fsPath: escaped }]), /网页已上传的附件/);
+});
+
 test('picker results allow native default multiple files but reject forged paths, counts and image types', async t => {
   const { files, workspaceRoot } = await fixture(t);
   const first = await files.upload('a.txt', Readable.from(['a']));

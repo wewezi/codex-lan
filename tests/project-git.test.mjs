@@ -12,8 +12,11 @@ const git = (root, ...args) => execute('git', ['-C', root, ...args], { windowsHi
 
 async function fixture(t, options = {}) {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-project-git-'));
-  const root = path.join(temporary, 'project');
-  await fs.mkdir(root);
+  const projectDirectory = path.join(temporary, 'project');
+  await fs.mkdir(projectDirectory);
+  // Windows runners may expose TEMP through an 8.3 alias. Match the canonical
+  // repository paths returned by ProjectGit when building expected file paths.
+  const root = await fs.realpath(projectDirectory);
   t.after(async () => {
     const resolved = path.resolve(temporary);
     const relative = path.relative(path.resolve(os.tmpdir()), resolved);
