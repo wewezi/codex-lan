@@ -1,11 +1,71 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { CodexBackend } from '../lib/backend.mjs';
 import { BackendSupervisor } from '../lib/backend-supervisor.mjs';
 import { installedExtension } from './helpers/installed-extension.mjs';
+
+test('native model requests retain the installed IDE host originator', { timeout: 30_000 }, async context => {
+  const extension = await installedExtension(context, { compatible: true });
+  if (!extension) return;
+
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'codex-web-originator-'));
+  const server = createServer((request, response) => {
+    request.resume();
+    // Stop locally: this fixture never performs inference or calls an upstream.
+    response.writeHead(400, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: { message: 'Local fixture stops before inference', type: 'invalid_request_error' } }));
+  });
+  let backend;
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const config = [
+      'model = "gpt-6.1-sol"',
+      'model_provider = "fixture"',
+      'approval_policy = "never"',
+      'sandbox_mode = "read-only"',
+      '[model_providers.fixture]',
+      'name = "Local test fixture"',
+      `base_url = "http://127.0.0.1:${server.address().port}"`,
+      'wire_api = "responses"',
+      'requires_openai_auth = false',
+      'supports_websockets = false',
+      'request_max_retries = 0',
+      'stream_max_retries = 0',
+      '',
+    ].join('\n');
+    await writeFile(path.join(directory, 'config.toml'), config);
+    const env = {};
+    for (const key of ['SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'PATH', 'TEMP', 'TMP']) {
+      if (process.env[key] !== undefined) env[key] = process.env[key];
+    }
+    // Do not inherit the editor's originator override, provider keys, or proxies:
+    // ordinary terminal launches must behave the same as launches from the IDE.
+    Object.assign(env, { CODEX_HOME: directory, HOME: directory, USERPROFILE: directory });
+    backend = new CodexBackend({ executable: extension.executable, cwd: directory, env });
+    const { thread } = await backend.request('thread/start', { cwd: directory, ephemeral: true });
+    const received = once(server, 'request', { signal: AbortSignal.timeout(10_000) });
+    const [[request]] = await Promise.all([received,
+      backend.request('turn/start', { threadId: thread.id,
+        input: [{ type: 'text', text: 'Local fixture request only', text_elements: [] }] }),
+    ]);
+    assert.equal(request.method, 'POST');
+    assert.equal(request.url, '/responses');
+    assert.equal(request.headers.originator, 'codex_vscode');
+    assert.equal(env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE, undefined, 'Launching a backend must not mutate its caller environment.');
+    assert.equal(await readFile(path.join(directory, 'config.toml'), 'utf8'), config);
+  } finally {
+    await backend?.close();
+    server.closeAllConnections();
+    if (server.listening) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('native IDE feature overrides preserve shared model and permission configuration', async context => {
   const extension = await installedExtension(context, { compatible: true });

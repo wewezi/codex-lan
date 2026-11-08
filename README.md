@@ -61,6 +61,8 @@ pnpm start
 
 Windows 已验证；Linux 已做适配，尚未完成实机验证。插件升级后若出现兼容问题，可运行 `pnpm test:compat` 检查。
 
+如果电脑插件正常，但手机提示 `This account only allows Codex official clients`，请更新项目后运行 `pnpm stop`、`pnpm start` 重启服务。局域网后端会使用与 VS Code 插件一致的原生请求来源标识；第三方接口是否接受请求仍取决于其账号和客户端策略。
+
 ## 开源
 
 本项目的代码使用 [MIT 许可证](LICENSE)。这是独立社区项目，与 OpenAI 或 Microsoft 无隶属关系；Codex、VS Code 及插件资源的权利归各自所有者所有。运行时从本机安装目录读取插件资源。
