@@ -75,6 +75,59 @@ async function connect(t, origin) {
 }
 const post = (origin, route, body) => fetch(origin + route, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+function powerFixture() {
+  const calls = [];
+  let active = false;
+  return { calls,
+    start() { calls.push('start'); active = true; },
+    close() { calls.push('close'); active = false; },
+    snapshot: () => ({ supported: true, active }),
+  };
+}
+
+test('the service owns its sleep inhibitor and publishes its actual state through health', async t => {
+  const keepAwake = powerFixture();
+  const { service } = await fixture(t, { keepAwake });
+  assert.deepEqual(keepAwake.calls, []);
+  assert.equal(service.health().keepAwake.active, false);
+  const starting = service.start();
+  assert.equal(service.start(), starting);
+  const { origin } = await starting;
+  assert.deepEqual(keepAwake.calls, ['start']);
+  const health = await fetch(origin + '/health').then(response => response.json());
+  assert.deepEqual(health.keepAwake, { supported: true, active: true });
+  const closing = service.close();
+  assert.equal(service.close(), closing);
+  await closing;
+  assert.deepEqual(keepAwake.calls, ['start', 'close']);
+  assert.equal(service.health().keepAwake.active, false);
+});
+
+test('a startup failure releases the sleep inhibitor without acquiring a request', async t => {
+  const keepAwake = powerFixture();
+  const { service } = await fixture(t, { keepAwake,
+    persistRuntimeState: async () => { throw new Error('power fixture persistence failure'); } });
+  await assert.rejects(service.start(), /power fixture persistence failure/);
+  assert.deepEqual(keepAwake.calls, ['close']);
+});
+
+test('shutdown during sleep inhibitor startup cannot start the backend or transport later', async t => {
+  const pending = gate();
+  const keepAwake = powerFixture();
+  keepAwake.start = async () => { keepAwake.calls.push('start'); await pending.promise; };
+  const { service, children } = await fixture(t, { keepAwake });
+  const starting = service.start();
+  const rejected = assert.rejects(starting, /停止/);
+  await until(() => keepAwake.calls.includes('start'));
+  await service.close();
+  pending.release();
+  await rejected;
+  assert.deepEqual(keepAwake.calls, ['start', 'close']);
+  assert.equal(children.length, 0);
+  assert.equal(service.server.listening, false);
+  assert.equal(service.transport.snapshot().heartbeatRunning, false);
+});
+
 test('construction is idle and start/close are idempotent with all host and transport resources released', async t => {
   const { service, children } = await fixture(t);
   assert.equal(service.server.listening, false);

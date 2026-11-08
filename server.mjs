@@ -3,10 +3,11 @@ import { readHttpsConfiguration } from './lib/https-config.mjs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { parseArguments, resolveLaunchOptions, saveLaunchOptions, startUsage } from './lib/cli-config.mjs';
+import { createKeepAwake } from './lib/keep-awake.mjs';
 
 export async function runServer(options) {
   const https = await readHttpsConfiguration(options.runtimeDirectory);
-  const service = await createCodexWebService({ ...options, https });
+  const service = await createCodexWebService({ ...options, https, keepAwake: options.keepAwake ?? createKeepAwake() });
   const shutdown = () => service.close().catch(error => {
     console.error('Codex shutdown:', error.message);
     process.exitCode = 1;
@@ -20,6 +21,7 @@ export async function runServer(options) {
     for (const url of lanUrls) console.log(`Phone / LAN: ${url}`);
     for (const url of httpsLanUrls) console.log(`Phone / HTTPS: ${url}`);
     console.log(`Using installed extension ${service.extension.version}`);
+    if (service.health().keepAwake?.active) console.log('已启用防休眠，电脑锁屏或熄屏后仍可通过手机使用。');
     if (service.extension.compatibility?.warning) console.warn(service.extension.compatibility.warning);
     if (process.connected) process.send({ type: 'codex-web-started', pid: process.pid }, () => {});
     return service;

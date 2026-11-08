@@ -4,10 +4,11 @@ import vm from 'node:vm';
 import { browserSource as source } from './helpers/browser-source.mjs';
 const recoveryKey = 'codex-local-connection-recovery';
 
-function boot({ session = new Map(), route = '/local/thread-one' } = {}) {
+function boot({ session = new Map(), route = '/local/thread-one', online = true, socketFailures = 0 } = {}) {
   let now = 0;
   let nextTimer = 1;
   let reloads = 0;
+  let socketAttempts = 0;
   const timers = new Map();
   const sockets = [];
   const posted = [];
@@ -33,7 +34,10 @@ function boot({ session = new Map(), route = '/local/thread-one' } = {}) {
   }
   class Socket {
     static OPEN = 1;
-    constructor(url) { this.url = url; this.readyState = 0; this.listeners = new Map(); this.sent = []; sockets.push(this); }
+    constructor(url) {
+      if (socketAttempts++ < socketFailures) throw new Error('WebSocket SecurityError');
+      this.url = url; this.readyState = 0; this.listeners = new Map(); this.sent = []; sockets.push(this);
+    }
     addEventListener(type, callback) { on(this.listeners, type, callback); }
     send(value) { if (this.readyState !== 1) throw new Error('socket closed'); this.sent.push(JSON.parse(value)); }
     close() { if (this.readyState === 3) return; this.readyState = 3; fire(this.listeners, 'close'); }
@@ -55,7 +59,7 @@ function boot({ session = new Map(), route = '/local/thread-one' } = {}) {
   location.assign = value => { location.href = new URL(value, location).href; };
   const sandbox = {
     WebSocket: Socket, URL, AbortController, console, Date: class extends Date { static now() { return now; } },
-    crypto: { randomUUID() { return 'test-id'; } }, navigator: { onLine: true }, document, location,
+    crypto: { randomUUID() { return 'test-id'; } }, navigator: { onLine: online }, document, location,
     setTimeout(callback, delay = 0) { const id = nextTimer++; timers.set(id, { at: now + delay, callback }); return id; },
     clearTimeout(id) { timers.delete(id); },
     localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
@@ -81,6 +85,7 @@ function boot({ session = new Map(), route = '/local/thread-one' } = {}) {
   }
   function ready(socket = sockets.at(-1), generation = 1) { socket.open(); socket.message({ type: 'local-connection-state', state: 'ready', generation }); }
   return { sandbox, sockets, posted, elements, document, root, session, advance, ready, get reloads() { return reloads; },
+    get socketAttempts() { return socketAttempts; },
     fireWindow(type, event) { fire(windowListeners, type, event); },
     fireDocument(type, event) { fire(document.listeners, type, event); },
     timerCallbacks() { return [...timers.values()].map(timer => timer.callback); },
@@ -155,6 +160,94 @@ test('reconnect uses backoff and online resumes immediately', () => {
   browser.fireWindow('online');
   browser.advance(0);
   assert.equal(browser.sockets.length, 3);
+});
+
+test('a browser reporting offline can still connect to a reachable LAN computer', () => {
+  const browser = boot({ online: false });
+  browser.mount();
+  const api = browser.sandbox.acquireVsCodeApi();
+  assert.equal(browser.sockets.length, 1);
+  assert.equal(api.postMessage({ type: 'ready' }), true);
+  browser.ready();
+  assert.equal(browser.root.inert, false);
+  assert.equal(browser.document.documentElement.dataset.codexConnectionState, 'ready');
+  assert.deepEqual(browser.sockets[0].sent, [{ type: 'ready', localRoute: '/local/thread-one' }]);
+});
+
+test('offline Internet events probe a live LAN connection and only actual failures start recovery', () => {
+  const browser = boot();
+  browser.mount();
+  browser.ready();
+  const socket = browser.sockets[0];
+  browser.sandbox.navigator.onLine = false;
+  browser.fireWindow('offline');
+  assert.equal(socket.readyState, 1);
+  assert.equal(browser.root.inert, false);
+  assert.deepEqual(socket.sent.at(-1), { type: 'local-bridge-ping', id: 1 });
+  socket.message({ type: 'local-bridge-pong', id: 1 });
+  browser.advance(10000);
+  assert.equal(socket.readyState, 1);
+  assert.equal(browser.sockets.length, 1);
+  socket.close();
+  assert.equal(browser.root.inert, true);
+  const api = browser.sandbox.acquireVsCodeApi();
+  assert.equal(api.postMessage({ type: 'mcp-request', request: { method: 'turn/start' } }), false);
+  browser.advance(999);
+  assert.equal(browser.sockets.length, 1);
+  browser.advance(1);
+  assert.equal(browser.sockets.length, 2);
+  browser.sockets[1].close();
+  browser.advance(1999);
+  assert.equal(browser.sockets.length, 2);
+  browser.advance(1);
+  assert.equal(browser.sockets.length, 3);
+});
+
+test('WebSocket constructor failures show retry status and recover with backoff without replaying tasks', () => {
+  const browser = boot({ socketFailures: 2 });
+  browser.mount();
+  const status = browser.elements.find(element => element.className === 'codex-connection-status');
+  assert.equal(browser.socketAttempts, 1);
+  assert.equal(browser.sockets.length, 0);
+  assert.match(status.children[0].textContent, /自动重连/);
+  assert.equal(status.children[1].hidden, false);
+  assert.equal(browser.root.inert, true);
+  const api = browser.sandbox.acquireVsCodeApi();
+  assert.equal(api.postMessage({ type: 'mcp-request', request: { method: 'turn/start' } }), false);
+  const staleRetries = browser.timerCallbacks();
+  browser.advance(999);
+  assert.equal(browser.socketAttempts, 1);
+  browser.advance(1);
+  assert.equal(browser.socketAttempts, 2);
+  browser.advance(1999);
+  assert.equal(browser.socketAttempts, 2);
+  browser.advance(1);
+  assert.equal(browser.socketAttempts, 3);
+  assert.equal(browser.sockets.length, 1);
+  for (const callback of staleRetries) callback();
+  assert.equal(browser.socketAttempts, 3);
+  browser.ready();
+  browser.advance(0);
+  assert.equal(browser.reloads, 1);
+  assert.equal(browser.sockets[0].sent.some(frame => frame.request?.method === 'turn/start'), false);
+});
+
+test('handshake timeout replaces a socket even when its close handshake stays pending', () => {
+  const browser = boot();
+  const first = browser.sockets[0];
+  first.close = () => { first.readyState = 2; };
+  browser.advance(15000);
+  assert.equal(first.readyState, 2);
+  browser.advance(1000);
+  assert.equal(browser.sockets.length, 2);
+  const replacement = browser.sockets[1];
+  first.fire('close');
+  first.fire('error');
+  first.message({ type: 'local-connection-state', state: 'ready', generation: 999 });
+  browser.ready(replacement);
+  browser.advance(0);
+  assert.equal(browser.reloads, 1);
+  assert.equal(browser.sockets.length, 2);
 });
 
 test('foreground and online events reuse a live transport while the backend is recovering or failed', () => {

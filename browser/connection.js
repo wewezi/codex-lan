@@ -53,7 +53,7 @@
       disconnectedSocket = current;
       stopConnectionTimers();
       beginRecovery();
-      onStatus(navigator.onLine === false ? '网络已断开，正在等待网络恢复。草稿已保留。' : '与电脑的连接已断开，正在自动重连。草稿已保留。', true);
+      onStatus('与电脑的连接已断开，正在自动重连。草稿已保留。', true);
       if (current.readyState < 2) { try { current.close(); } catch {} }
       scheduleReconnect();
     }
@@ -95,9 +95,16 @@
     function connect() {
       clearTimeout(retryTimer);
       if (leaving || reloading || socket?.readyState < 2) return;
-      if (navigator.onLine === false) { scheduleReconnect(); return; }
       releaseSocket();
-      const current = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/bridge`);
+      // Internet reachability does not determine whether the LAN peer is online.
+      let current;
+      try { current = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/bridge`); }
+      catch {
+        beginRecovery();
+        onStatus('暂时无法连接电脑，正在自动重连。草稿已保留。', true);
+        scheduleReconnect();
+        return;
+      }
       socket = current;
       handshakeTimer = setTimeout(() => disconnect(current), 15000);
       current.addEventListener('open', () => {
@@ -182,7 +189,7 @@
       onReload();
     }
     window.addEventListener('online', wake);
-    window.addEventListener('offline', () => disconnect(socket));
+    window.addEventListener('offline', wake);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
     window.addEventListener('pagehide', () => {
       leaving = true;

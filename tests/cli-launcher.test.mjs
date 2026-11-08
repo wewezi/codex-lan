@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { parseArguments, resolveLaunchOptions, saveLaunchOptions } from '../lib/cli-config.mjs';
-import { launchService, serviceStatus, stopService } from '../lib/service-launcher.mjs';
+import { launchService, printService, serviceStatus, stopService } from '../lib/service-launcher.mjs';
 
 const run = promisify(execFile);
 const script = (name, args, env = process.env) => run(process.execPath,
@@ -35,6 +35,17 @@ async function unusedPort() {
   await new Promise(resolve => server.close(resolve));
   return port;
 }
+
+test('status reports whether sleep prevention succeeded and exposes a failure reason', () => {
+  const lines = [];
+  const health = { ready: true, keepAwake: { supported: true, active: true } };
+  printService(health, 3210, line => lines.push(line));
+  assert.match(lines.join('\n'), /防休眠已启用/);
+  lines.length = 0;
+  health.keepAwake = { supported: true, active: false, error: 'native helper failed' };
+  printService(health, 3210, line => lines.push(line));
+  assert.match(lines.join('\n'), /防休眠未生效：native helper failed/);
+});
 
 test('Node start/dev recognize an existing recovering service and stop identifies a 503 service', async t => {
   const runtime = await temporary(t);
