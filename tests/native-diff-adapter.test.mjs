@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { adaptNativeDiffPage, nativeDiffPagePattern } from '../lib/native-diff-adapter.mjs';
 import { installedExtension } from './helpers/installed-extension.mjs';
 import { nativeDiffFixtureSource as source } from './helpers/native-diff-fixture.mjs';
+import { parseAsset } from '../lib/extension-assets.mjs';
 
 const adapted = adaptNativeDiffPage(source);
 
@@ -13,17 +14,19 @@ test('the installed native Diff module adapts completely and keeps valid JavaScr
   const extension = await installedExtension(t);
   if (!extension) return;
   const assets = path.join(extension.webviewDirectory, 'assets');
-  const name = (await fs.readdir(assets)).find(name => nativeDiffPagePattern.test(name));
-  assert.ok(name, 'The installed extension is missing its native Diff renderer.');
-  const installedSource = await fs.readFile(path.join(assets, name), 'utf8');
+  const names = (await fs.readdir(assets)).filter(name => nativeDiffPagePattern.test(name));
+  assert.ok(names.length, 'The installed extension is missing its native Diff renderer.');
+  const sources = await Promise.all(names.map(name => fs.readFile(path.join(assets, name), 'utf8')));
+  const installedSource = sources.find(source => /if\(([\w$]+)\?\.unifiedDiff&&\1\.conversationId\)/.test(source));
+  assert.ok(installedSource, 'The installed Diff implementation must validate its route data.');
   const installedAdapted = adaptNativeDiffPage(installedSource);
   // The module only has static imports and a final export list. Parse its body
   // without executing the installed renderer or opening any real thread.
-  const body = installedAdapted.replace(/^(?:import[^;]*;)+/, '').replace(/export\{[^}]*\};/, '');
-  assert.doesNotThrow(() => new vm.Script(body));
-  assert.match(installedAdapted, /export\{O as EditorDiffPage\}/);
+  assert.doesNotThrow(() => parseAsset(installedAdapted));
   assert.match(installedAdapted, /readOnlyProjectDiff===true/);
-  assert.ok(installedSource.includes('if(i?.unifiedDiff&&i.conversationId)'));
+  for (const source of sources.filter(source => source !== installedSource)) {
+    assert.equal(adaptNativeDiffPage(source), source);
+  }
 });
 
 test('only an explicit read-only project view can show a Diff without a thread', () => {
@@ -78,4 +81,24 @@ test('the native Diff adaptation only targets its dedicated JavaScript page', ()
   assert.equal(nativeDiffPagePattern.test('code-diff-a66d4d75eedf.js'), false);
   assert.equal(nativeDiffPagePattern.test('../editor-diff-page-1aff7b195239.js'), false);
   assert.equal(nativeDiffPagePattern.test('editor-diff-page-1aff7b195239.js.map'), false);
+});
+
+test('renamed Diff bindings preserve read-only controls when the location getter is shadowed by local state', () => {
+  const current = `function Tt(e){let t=(0,Dt.c)(6),n,r;t[0]===e?(n=t[1],r=t[2]):({initialOpen:n,...r}=e,t[0]=e,t[1]=n,t[2]=r);let[i,a]=(0,Ot.useState)(n),o;return t[3]!==i||t[4]!==r?(o=(0,$.jsx)(B,{...r,open:i,onOpenChange:a}),t[3]=i,t[4]=r,t[5]=o):o=t[5],o}
+function Et(){let r=n();let i=r.state;if(i?.unifiedDiff&&i.conversationId)return i;}`;
+  const transformed = adaptNativeDiffPage(current.replaceAll('i?.unifiedDiff&&i.conversationId', 'state?.unifiedDiff&&state.conversationId')
+    .replace('let i=r.state', 'let state=r.state').replace('return i;', 'return state;'));
+  const cache = Array(7).fill(Symbol('empty'));
+  let state = { unifiedDiff: 'patch', conversationId: null, readOnlyProjectDiff: true };
+  const sandbox = { Dt: { c: () => cache }, Ot: { useState: initial => [initial, () => {}] },
+    $: { jsx: (component, props) => ({ component, props }) }, B() {}, n: () => ({ state }) };
+  vm.runInNewContext(transformed, sandbox);
+  const input = { initialOpen: true, enableComments: true, loadFullContent: true, showFileActions: true };
+  const readOnly = sandbox.Tt(input);
+  assert.equal(readOnly.props.enableComments, false);
+  assert.equal(readOnly.props.loadFullContent, false);
+  assert.equal(readOnly.props.showFileActions, false);
+  assert.equal(sandbox.Et().readOnlyProjectDiff, true);
+  state = { conversationId: 'thread' };
+  assert.equal(sandbox.Tt(input).props.enableComments, true);
 });

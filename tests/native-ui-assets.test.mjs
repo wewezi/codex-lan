@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readNativeUiAssets } from '../lib/native-ui-assets.mjs';
 import { installedExtension } from './helpers/installed-extension.mjs';
+import { assetExports } from '../lib/extension-assets.mjs';
 
 const names = {
   entry: 'index-fixture1234.js', initial: 'app-initial-fixture1234.js',
@@ -66,14 +67,29 @@ test('the current installed components resolve without copying or modifying nati
   const before = await fs.readFile(path.join(extension.webviewDirectory, 'index.html'), 'utf8');
   const manifest = await readNativeUiAssets(extension);
   for (const [kind, name] of Object.entries(manifest).filter(([kind]) => ['initial', 'dialog', 'button', 'input'].includes(kind))) {
-    assert.match(name, new RegExp(`^${kind === 'initial' ? 'app-initial' : kind}-[\\w-]+\\.js$`));
+    assert.match(name, /^[\w-]+\.js$/);
     await fs.access(path.join(extension.webviewDirectory, 'assets', name));
   }
-  assert.equal(manifest.styles.length, 2);
+  assert.ok(manifest.styles.length >= 2);
+  for (const name of manifest.styles) await fs.access(path.join(extension.webviewDirectory, 'assets', name));
+  for (const binding of Object.values(manifest.bindings ?? {})) {
+    const source = await fs.readFile(path.join(extension.webviewDirectory, 'assets', binding.file), 'utf8');
+    const exports = new Set(assetExports(source).values());
+    assert.ok(exports.has(binding.export));
+    if (binding.initialize) assert.ok(exports.has(binding.initialize));
+  }
   assert.equal(Object.keys(manifest.icons).length, 11);
   for (const url of Object.values(manifest.icons)) {
-    assert.match(url, /^\/assets\/[\w-]+\.svg$/);
-    await fs.access(path.join(extension.webviewDirectory, '.' + url));
+    if (url.startsWith('data:')) {
+      assert.match(url, /^data:image\/svg\+xml;base64,/);
+      const svg = Buffer.from(url.split(',')[1], 'base64').toString('utf8');
+      assert.match(svg, /<svg\b/);
+      assert.match(svg, /viewBox="0 0 16 16"/);
+      assert.match(svg, /currentColor/);
+    } else {
+      assert.match(url, /^\/assets\/[\w-]+\.svg$/);
+      await fs.access(path.join(extension.webviewDirectory, '.' + url));
+    }
   }
   assert.equal(await fs.readFile(path.join(extension.webviewDirectory, 'index.html'), 'utf8'), before);
 });

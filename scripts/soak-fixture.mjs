@@ -1,24 +1,9 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
+import { readExtensionRpc } from '../lib/extension-rpc.mjs';
 
 export async function loadSoakRpcLibrary(extension) {
-  const assets = path.join(extension.webviewDirectory, 'assets');
-  const names = await fs.readdir(assets);
-  const runtimeName = names.find(name => /^rolldown-runtime-.*\.js$/u.test(name));
-  if (!runtimeName) throw new Error('Installed RPC runtime asset was not found.');
-  const runtimeSource = await fs.readFile(path.join(assets, runtimeName), 'utf8');
-  const runtimeUrl = `data:text/javascript;base64,${Buffer.from(runtimeSource).toString('base64')}`;
-  for (const name of names.filter(name => /^dist-.*\.js$/u.test(name))) {
-    const source = await fs.readFile(path.join(assets, name), 'utf8');
-    if (!source.includes('jsonCompatibleWithBytes') || !source.includes('getRemoteMain')) continue;
-    const patched = source.replaceAll(`./${runtimeName}`, runtimeUrl);
-    const library = await import(`data:text/javascript;base64,${Buffer.from(patched).toString('base64')}`);
-    library.a();
-    return library;
-  }
-  throw new Error('Installed RPC library asset was not found.');
+  return readExtensionRpc(extension);
 }
 
 // Both ends use the installed RPC wire protocol over an actual WebSocket.

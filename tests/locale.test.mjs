@@ -6,6 +6,7 @@ import os from 'node:os';
 import vm from 'node:vm';
 import { localeConfigurationName, statsigNameHash, withLocaleInitialization, readVsCodeLocaleInfo, findExtensionLocaleAsset } from '../lib/locale.mjs';
 import { installedExtension } from './helpers/installed-extension.mjs';
+import { readEntryAssets } from '../lib/extension-assets.mjs';
 
 test('locale initialization enables the original renderer layer through the SDK hash', () => {
   assert.equal(statsigNameHash(localeConfigurationName), '4269166702');
@@ -66,15 +67,21 @@ test('the original renderer hook and bundled Statsig layer lookup accept the loc
   if (!extension) return;
   const assets = path.join(extension.webviewDirectory, 'assets');
   const sdkName = (await fs.readdir(assets)).find(name => /^statsig-[\w-]+\.js$/u.test(name));
-  const source = await fs.readFile(path.join(assets, sdkName), 'utf8');
   const rendererName = (await fs.readdir(assets)).find(name => /^initialize-app-host-services\.extension-[\w-]+\.js$/u.test(name));
-  const renderer = await fs.readFile(path.join(assets, rendererName), 'utf8');
-  assert.match(renderer, /ya\(`72216192`\)/u);
-  const exportedHook = /([\w$]+) as m[,}]/u.exec(source.slice(source.lastIndexOf('export{')))?.[1];
+  const entries = sdkName && rendererName ? null : await readEntryAssets(extension);
+  const source = sdkName ? await fs.readFile(path.join(assets, sdkName), 'utf8')
+    : [...entries.values()].find(source => source.includes('V1InitializeContainer=class'));
+  const renderer = rendererName ? await fs.readFile(path.join(assets, rendererName), 'utf8')
+    : [...entries.values()].find(source => source.includes('72216192') && source.includes('locale_source'));
+  assert.ok(source);
+  assert.ok(renderer);
+  const exportedHook = sdkName ? /([\w$]+) as m[,}]/u.exec(source.slice(source.lastIndexOf('export{')))?.[1]
+    : /([\w$]+)\(`72216192`\)/u.exec(renderer)?.[1];
   assert.ok(exportedHook);
-  const hookStart = source.indexOf(`function ${exportedHook}(`);
+  const hookSource = sdkName ? source : renderer;
+  const hookStart = hookSource.indexOf(`function ${exportedHook}(`);
   assert.ok(hookStart >= 0);
-  assert.match(source.slice(hookStart, hookStart + 700), /getLayer/u);
+  assert.match(hookSource.slice(hookStart, hookStart + 700), /getLayer/u);
   const classSource = /e\.V1InitializeContainer=(class\{.*?_getResultFromLookup\(e,n\)\{return e\?e\[n\]\?\?e\[\(0,t\._DJB2\)\(n\)\]\?\?null:null\}\})/su.exec(source)?.[1];
   assert.ok(classSource, 'The installed original SDK lookup must be recognized.');
   const OriginalContainer = vm.runInNewContext(`(${classSource})`, { t: { _DJB2: statsigNameHash } }, { timeout: 1000 });

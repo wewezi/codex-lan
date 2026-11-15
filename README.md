@@ -61,6 +61,8 @@ pnpm start
 
 Windows 已验证；Linux 已做适配，尚未完成实机验证。插件升级后若出现兼容问题，可运行 `pnpm test:compat` 检查。
 
+已适配插件 `26.1111.21308` 合并后的前端资源结构，保留旧版独立模块的兼容支持。启动时验证实际 RPC、中文语言包、模型档位和原生后端协议；检查失败会报告具体接口变化，不跳过兼容检查。
+
 如果电脑插件正常，但手机提示 `This account only allows Codex official clients`，请更新项目后运行 `pnpm stop`、`pnpm start` 重启服务。局域网后端会使用与 VS Code 插件一致的原生请求来源标识；第三方接口是否接受请求仍取决于其账号和客户端策略。
 
 ## 开源
